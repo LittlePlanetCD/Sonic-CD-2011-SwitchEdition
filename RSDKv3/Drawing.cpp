@@ -97,6 +97,28 @@ bool disableEnhancedScaling = false;
 bool bilinearScaling = false;
 #endif
 
+#if !RETRO_USE_ORIGINAL_CODE && RETRO_PLATFORM == RETRO_SWITCH
+// this is needed since devkitpro doesn't exactly have this in it's OpenGL libraries for Switch.
+// now i could've used switch-glm to actually do this, but doing this felt cleaner. (i wouldn't need to replace every single fucking call line LOL)
+// i partially referenced CalcPerspective to understand what to do here. this took me way too long to make. i hate graphics programming!!
+void glOrtho(float left, float right, float bottom, float top, float nearPlane, float farPlane)
+{
+    float matrix[16] = {0.0f}; // Initialize all elements to 0
+
+    matrix[0]  = 2.0f / (right - left);
+    matrix[5]  = 2.0f / (top - bottom);
+    matrix[10] = -2.0f / (farPlane - nearPlane);
+    
+    matrix[12] = -(right + left) / (right - left);
+    matrix[13] = -(top + bottom) / (top - bottom);
+    matrix[14] = -(farPlane + nearPlane) / (farPlane - nearPlane);
+    matrix[15] = 1.0f;
+
+
+    glMultMatrixf(matrix);
+}
+#endif
+
 int InitRenderDevice()
 {
     char gameTitle[0x40];
@@ -104,6 +126,12 @@ int InitRenderDevice()
     sprintf(gameTitle, "%s%s", Engine.gameWindowText, Engine.usingDataFile_Config ? "" : " (Using Data Folder)");
 
 #if RETRO_USING_SDL2
+
+#if RETRO_PLATFORM == RETRO_ANDROID
+    setenv("SDL_AUDIODRIVER", "openslES",
+           1); // This is a workaround to eliminate audio delay, since we use SDL 2.28 (as of this commit this is coming from.)
+               // This could be resolved by properly updating SDL to 2.32.10, but that'd involve updating a lot of app related files.
+#endif
     SDL_Init(SDL_INIT_EVERYTHING);
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
@@ -139,7 +167,7 @@ int InitRenderDevice()
     int w          = landscape ? dm.h : dm.w;
 
     SCREEN_XSIZE = ((float)SCREEN_YSIZE * h / w);
-    if (SCREEN_XSIZE % 1)
+    if (SCREEN_XSIZE % 2)
         ++SCREEN_XSIZE;
 #endif
 
@@ -178,9 +206,9 @@ int InitRenderDevice()
         return 0;
     }
 
-    if(Engine.useHQModes) {
+    if (Engine.useHQModes) {
         Engine.screenBuffer2x =
-        SDL_CreateTexture(Engine.renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCREEN_XSIZE * 2, SCREEN_YSIZE * 2);
+            SDL_CreateTexture(Engine.renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, SCREEN_XSIZE * 2, SCREEN_YSIZE * 2);
 
         if (!Engine.screenBuffer2x) {
             PrintLog("ERROR: failed to create screen buffer HQ!\nerror msg: %s", SDL_GetError());
@@ -369,13 +397,13 @@ int InitRenderDevice()
 #endif
 
     if (renderType == RENDER_SW) {
-        Engine.frameBuffer   = new ushort[GFX_LINESIZE * SCREEN_YSIZE];
+        Engine.frameBuffer = new ushort[GFX_LINESIZE * SCREEN_YSIZE];
         memset(Engine.frameBuffer, 0, (GFX_LINESIZE * SCREEN_YSIZE) * sizeof(ushort));
         if (Engine.useHQModes) {
             Engine.frameBuffer2x = new ushort[GFX_LINESIZE_DOUBLE * (SCREEN_YSIZE * 2)];
             memset(Engine.frameBuffer2x, 0, GFX_LINESIZE_DOUBLE * (SCREEN_YSIZE * 2) * sizeof(ushort));
         }
-        
+
 #if RETRO_USING_OPENGL
         Engine.texBuffer   = new uint[SCREEN_XSIZE * SCREEN_YSIZE];
         Engine.texBuffer2x = new uint[(SCREEN_XSIZE * 2) * (SCREEN_YSIZE * 2)];
@@ -541,9 +569,9 @@ void FlipScreen()
                 ushort *framebufferPtr = Engine.frameBuffer;
                 for (int y = 0; y < (SCREEN_YSIZE / 2) + 12; ++y) {
                     for (int x = 0; x < SCREEN_XSIZE; ++x) {
-                        *pixels = *framebufferPtr;
-                        *(pixels + 1) = *framebufferPtr;
-                        *(pixels + lineWidth) = *framebufferPtr;
+                        *pixels                   = *framebufferPtr;
+                        *(pixels + 1)             = *framebufferPtr;
+                        *(pixels + lineWidth)     = *framebufferPtr;
                         *(pixels + lineWidth + 1) = *framebufferPtr;
                         pixels += 2;
                         framebufferPtr++;
@@ -587,10 +615,18 @@ void FlipScreen()
             SDL_DestroyTexture(texTarget);
         }
         else {
-            // Apply dimming
-            SDL_SetRenderDrawColor(Engine.renderer, 0, 0, 0, 0xFF - (dimAmount * 0xFF));
-            if (dimAmount < 1.0)
+            if (Engine.gameMode == ENGINE_VIDEOWAIT) {
+                // Apply dimming
+                SDL_SetRenderDrawColor(Engine.renderer, 0, 0, 0, fadeMode);
                 SDL_RenderFillRect(Engine.renderer, NULL);
+            }
+            else {
+                // Apply dimming
+                SDL_SetRenderDrawColor(Engine.renderer, 0, 0, 0, 0xFF - (dimAmount * 0xFF));
+                if (dimAmount < 1.0)
+                    SDL_RenderFillRect(Engine.renderer, NULL);
+            }
+
             // no change here
             SDL_RenderPresent(Engine.renderer);
         }
@@ -1008,6 +1044,18 @@ void FlipScreenVideo()
     glTexCoordPointer(2, GL_SHORT, sizeof(DrawVertex3D), &screenVerts[0].u);
     glDisable(GL_BLEND);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, &gfxPolyListIndex);
+
+    if (fadeMode > 0) {
+        ushort indices[] = { 0, 1, 2, 1, 3, 2 };
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(0.0f, 0.0f, 0.0f, fadeMode / 255.0f);
+        glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, indices);
+        glDisable(GL_BLEND);
+        glEnable(GL_TEXTURE_2D);
+        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    }
 #endif
 }
 
@@ -1088,16 +1136,16 @@ void SetFullScreen(bool fs)
         SDL_GetRendererOutputSize(Engine.renderer, &winW, &winH);
 #endif
 
-        scaleH       = winH / (float)SCREEN_YSIZE;
+        scaleH = winH / (float)SCREEN_YSIZE;
 
-        width        = scaleH * (float)SCREEN_XSIZE;
-        height       = winH;
+        width  = scaleH * (float)SCREEN_XSIZE;
+        height = winH;
 
         if (width > winW) {
             width = winW;
 
             float scaleW = winW / (float)SCREEN_XSIZE;
-            height = scaleW * (float)SCREEN_YSIZE;
+            height       = scaleW * (float)SCREEN_YSIZE;
 
             viewOffsetX = 0;
             viewOffsetY = abs(winH - height) / 2;
@@ -1381,15 +1429,14 @@ void SetScreenDimensions(int width, int height, int winWidth, int winHeight)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SCREEN_XSIZE * 2, SCREEN_YSIZE * 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
 #endif
 
-    int widthFix = 1;
-    if (SCREEN_XSIZE <= 262) {
-        widthFix++;
-    }
+    // scaling calc for width (fixes issues with hardware rendering)
+    float scaleW = (float)HW_TEXTURE_SIZE / (float)(1 << bufferW);
+    short vSize = (short)(SCREEN_XSIZE - 0.5f) * scaleW;
 
     screenRect[0].x = -1;
     screenRect[0].y = 1;
     screenRect[0].u = 0;
-    screenRect[0].v = SCREEN_XSIZE * 2 * widthFix;
+    screenRect[0].v = vSize;
 
     screenRect[1].x = 1;
     screenRect[1].y = 1;
@@ -1399,7 +1446,7 @@ void SetScreenDimensions(int width, int height, int winWidth, int winHeight)
     screenRect[2].x = -1;
     screenRect[2].y = -1;
     screenRect[2].u = (SCREEN_YSIZE - 0.5) * 4;
-    screenRect[2].v = SCREEN_XSIZE * 2 * widthFix;
+    screenRect[2].v = vSize;
 
     screenRect[3].x = 1;
     screenRect[3].y = -1;
@@ -1433,10 +1480,10 @@ void SetScreenDimensions(int width, int height, int winWidth, int winHeight)
 
 void ScaleViewport(int width, int height)
 {
-    virtualWidth  = width;
-    virtualHeight = height;
-    virtualX      = 0;
-    virtualY      = 0;
+    virtualWidth        = width;
+    virtualHeight       = height;
+    virtualX            = 0;
+    virtualY            = 0;
     float virtualAspect = (float)width / height;
     float realAspect    = (float)viewWidth / viewHeight;
     if (virtualAspect < realAspect) {
@@ -1514,7 +1561,7 @@ void UpdateTextureBufferWithTiles()
         for (int h = 0; h < 512; h += 16) {
             for (int w = 0; w < 512; w += 16) {
                 int dataPos = tileIndex++ << 8;
-                int bufPos = w + (h * HW_TEXTURE_SIZE);
+                int bufPos  = w + (h * HW_TEXTURE_SIZE);
                 for (int y = 0; y < TILE_SIZE; y++) {
                     for (int x = 0; x < TILE_SIZE; x++) {
                         if (tilesetGFXData[dataPos] > 0)
@@ -1670,8 +1717,8 @@ void UpdateTextureBufferWithSortedSprites()
             i = SURFACE_COUNT;
         }
         else {
-            gfxSurface[surfID].texStartX = 0;
-            sortedSurfaceList[sortedSurfaceCount++]          = surfID;
+            gfxSurface[surfID].texStartX            = 0;
+            sortedSurfaceList[sortedSurfaceCount++] = surfID;
         }
     }
 
@@ -1686,7 +1733,7 @@ void UpdateTextureBufferWithSortedSprites()
         int storeTexX = 0;
         int storeTexY = 0;
 
-        bool inLoop          = true;
+        bool inLoop = true;
         while (inLoop) {
             inLoop = false;
             if (sortedSurface->height == HW_TEXTURE_SIZE)
@@ -1710,7 +1757,8 @@ void UpdateTextureBufferWithSortedSprites()
 
                             int width  = abs(sortedSurface->texStartX - surface->texStartX);
                             int height = abs(sortedSurface->texStartY - surface->texStartY);
-                            if (sortedSurface->width > width && sortedSurface->height > height && surface->width > width && surface->height > height) {
+                            if (sortedSurface->width > width && sortedSurface->height > height && surface->width > width
+                                && surface->height > height) {
                                 checkSort = false;
                                 break;
                             }
@@ -1759,7 +1807,8 @@ void UpdateTextureBufferWithSortedSprites()
 
                                 int width  = abs(sortedSurface->texStartX - surface->texStartX);
                                 int height = abs(sortedSurface->texStartY - surface->texStartY);
-                                if (sortedSurface->width > width && sortedSurface->height > height && surface->width > width && surface->height > height) {
+                                if (sortedSurface->width > width && sortedSurface->height > height && surface->width > width
+                                    && surface->height > height) {
                                     checkSort = false;
                                     break;
                                 }
@@ -1776,7 +1825,8 @@ void UpdateTextureBufferWithSortedSprites()
                         for (int s = 0; s < SURFACE_COUNT; s++) {
                             GFXSurface *surface = &gfxSurface[s];
                             if (surface->texStartX > -1 && s != sortedSurfaceList[i] && sortedSurface->texStartX < surface->texStartX + surface->width
-                                && sortedSurface->texStartX >= surface->texStartX && sortedSurface->texStartY < surface->texStartY + surface->height) {
+                                && sortedSurface->texStartX >= surface->texStartX
+                                && sortedSurface->texStartY < surface->texStartY + surface->height) {
                                 inLoop = true;
                                 sortedSurface->texStartX += sortedSurface->width;
                                 if (sortedSurface->texStartX + sortedSurface->width > HW_TEXTURE_SIZE) {
@@ -1791,7 +1841,8 @@ void UpdateTextureBufferWithSortedSprites()
             }
         }
 
-        // sega forever hack, basically panic prevention, will allow the game to override the tileset stuff to store more spritesheets (used in the menu)
+        // sega forever hack, basically panic prevention, will allow the game to override the tileset stuff to store more spritesheets (used in the
+        // menu)
         if (sortedSurface->texStartX >= HW_TEXTURE_SIZE || sortedSurface->texStartY >= HW_TEXTURE_SIZE) {
             sortedSurface->texStartX = storeTexX;
             sortedSurface->texStartY = storeTexY;
@@ -1971,7 +2022,7 @@ void DrawStageGFX()
     // Hacky fix for Tails Object not working properly on non-Origins bytecode
     if (forceUseScripts || Engine.usingOrigins)
 #endif
-    DrawObjectList(7); // Extra Origins draw list (who knows why it comes before 6)
+        DrawObjectList(7); // Extra Origins draw list (who knows why it comes before 6)
     DrawObjectList(6);
 
 #if !RETRO_USE_ORIGINAL_CODE

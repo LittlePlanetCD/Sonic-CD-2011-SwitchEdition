@@ -180,8 +180,6 @@ typedef unsigned int uint;
 #include <EGL/eglext.h>
 #include <glad/glad.h>  // OpenGL loader
 
-#define glOrtho                glOrthof
-
 #else
 #include <GL/glew.h>
 #endif

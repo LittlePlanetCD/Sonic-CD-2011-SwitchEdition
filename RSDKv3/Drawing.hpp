@@ -126,6 +126,10 @@ extern GLuint videoBuffer;
 extern DrawVertex screenRect[4];
 extern DrawVertex retroScreenRect[4];
 
+#if !RETRO_USE_ORIGINAL_CODE && RETRO_PLATFORM == RETRO_SWITCH
+void glOrtho(float left, float right, float bottom, float top, float nearPlane, float farPlane);
+#endif
+
 int InitRenderDevice();
 void FlipScreen();
 void FlipScreenFB();
