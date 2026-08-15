@@ -1382,9 +1382,9 @@ void SetScreenDimensions(int width, int height, int winWidth, int winHeight)
 
     if (retroBuffer2x)
         glDeleteTextures(1, &retroBuffer2x);
-
+#endif
     // Setup framebuffer texture
-
+    // bufferW here is decoupled from USING_OPENGL because we use it in some code down where screenRect is here, cuz that's used even without OpenGL.
     int bufferW = 0;
     int val     = 0;
     do {
@@ -1392,6 +1392,7 @@ void SetScreenDimensions(int width, int height, int winWidth, int winHeight)
     } while (val < GFX_LINESIZE);
     bufferW--;
 
+#if RETRO_USING_OPENGL
     int bufferH = 0;
     val         = 0;
     do {
@@ -1433,7 +1434,7 @@ void SetScreenDimensions(int width, int height, int winWidth, int winHeight)
     float scaleW = (float)HW_TEXTURE_SIZE / (float)(1 << bufferW);
 
 #if RETRO_GAMEPLATFORM == RETRO_MOBILE
-    // use a 0.5f subtraction to account for precision issues (attempt to, at least).
+    // use a 0.5f subtraction to account for precision issues on android (attempt to, at least).
     short vSize = (SCREEN_XSIZE - 0.5f) * scaleW;
     short uSize = (SCREEN_YSIZE - 0.5f) * 4;
 #else
